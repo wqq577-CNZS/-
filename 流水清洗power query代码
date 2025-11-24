@@ -1,0 +1,85 @@
+在收款卡机平台下载的结算报告进行清洗，合并每个平台的报告中的共同部分：
+结算报告一般按笔进行记录交易，我个人喜欢清洗抓取以下的关键内容：
+1、SAP收款方式（在收系统里面选择的支付方式）；
+2、收款平台（不同卡机平台）；
+3、店铺编号（成本中心/利润中心）；
+4、交易日期（客人埋单的日期）；
+5、销售额（客人埋单）；
+6、手续费（卡机平台收费）；
+7、银行入账金额（实际银行收的金额）；
+8、银行入账日期（对照银行流水写日期）；
+9、是否已入银行账户（月末有1、2天卡机平台结算周期在途资金未到银行账户，会计做账权责发生，即使没到账也已经收到平台的对账报告）；
+10、手续费标识（方便后续核算不同支付方式的费用是否合理）
+以下是power query的操作步骤：
+第一步，点击获取数据，新建查询清洗过的卡机平台结算报告excel（上传之后，源文件不得改名也不得改位置）
+第二步，点击高级编辑器，将下列代码复制到编辑器里面
+let
+    // 1. 合并所有报表
+    CombinedTable = Table.Combine({XX1平台报告, XX2平台报告, XX3平台报告, XX4平台报告, XX5平台报告, 现金存}),
+    
+    // 2. 选择需要的列并确保数据类型正确
+    SelectedColumns = Table.SelectColumns(
+        Table.TransformColumnTypes(
+            CombinedTable,
+            {
+                {"SAP收款方式", type text},
+                {"收款平台", type text},
+                {"店铺编号", type text},
+                {"交易日期", type date},
+                {"销售额", type number},
+                {"手续费", type number},
+                {"银行入账金额", type number},
+                {"银行入账日期", type nullable date},
+                {"是否入账", type text},
+                {"手续费标识", type text}
+            }
+        ),
+        {"SAP收款方式", "收款平台", "店铺编号", "交易日期", "销售额", "手续费", "银行入账金额", "银行入账日期", "是否入账", "手续费标识"}
+    ),
+    
+    // 3. 处理空值和异常值
+    CleanedData = Table.TransformColumns(
+        SelectedColumns,
+        {
+            {"销售额", each if _ = null then 0 else _, type number},
+            {"手续费", each if _ = null then 0 else _, type number},
+            {"银行入账金额", each if _ = null then 0 else _, type number},
+            {"银行入账日期", each if _ = null then null else _, type nullable date}
+        }
+    ),
+    
+    // 4. 按指定列分组并求和
+    GroupedTable = Table.Group(
+        CleanedData,
+        {"SAP收款方式", "收款平台", "店铺编号", "交易日期", "银行入账日期", "是否入账", "手续费标识"},
+        {
+            {"销售额", each List.Sum([销售额]), Currency.Type},
+            {"手续费", each List.Sum([手续费]), Currency.Type},
+            {"银行入账金额", each List.Sum([银行入账金额]), Currency.Type}
+        },
+        GroupKind.Local
+    ),
+    
+    // 5. 重排列顺序
+    ReorderedColumns = Table.ReorderColumns(
+        GroupedTable,
+        {"SAP收款方式", "收款平台", "店铺编号", "交易日期", "销售额", "手续费", "银行入账金额", "银行入账日期", "是否入账", "手续费标识"}
+    ),
+    
+    // 6. 格式化金额显示（可选）
+    FormattedTable = Table.TransformColumns(
+        ReorderedColumns,
+        {
+            {"销售额", each Number.Round(_, 2), type number},
+            {"手续费", each Number.Round(_, 2), type number},
+            {"银行入账金额", each Number.Round(_, 2), type number}
+        }
+    ),
+    分组的行 = Table.Group(FormattedTable, {"SAP收款方式", "收款平台", "店铺编号", "交易日期", "银行入账日期", "是否入账", "手续费标识"}, {{"销售额", each List.Sum([销售额]), type number}, {"手续费", each List.Sum([手续费]), type number}, {"银行入账金额", each List.Sum([银行入账金额]), type number}}),
+    重排序的列 = Table.ReorderColumns(分组的行,{"SAP收款方式", "收款平台", "店铺编号", "交易日期", "销售额", "手续费", "银行入账金额", "银行入账日期", "是否入账", "手续费标识"})
+in
+    重排序的列
+
+
+第三步：将power query新建的合并流水的查询上传到excel
+第四步：对第一步上传的源文件持续更新，可以回到查询点击右键刷新查询，获得最新的卡机流水合并报告
